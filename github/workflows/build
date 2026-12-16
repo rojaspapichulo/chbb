@@ -1,0 +1,85 @@
+
+name: Build IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar herramientas
+        run: |
+          xcodebuild -version
+          mkdir -p "$RUNNER_TEMP/proyecto"
+
+      - name: Descomprimir ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No se encontró ningún archivo ZIP"
+            exit 1
+          fi
+
+          unzip -o "$ZIP_FILE" -d "$RUNNER_TEMP/proyecto"
+
+      - name: Buscar proyecto Xcode
+        id: project
+        run: |
+          PROJECT=$(find "$RUNNER_TEMP/proyecto" \
+            -name "*.xcodeproj" -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: No se encontró el proyecto Xcode"
+            exit 1
+          fi
+
+          echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
+
+      - name: Compilar aplicación
+        run: |
+          PROJECT="${{ steps.project.outputs.project }}"
+
+          SCHEME=$(xcodebuild -list -json \
+            -project "$PROJECT" | \
+            python3 -c \
+            'import json,sys; print(json.load(sys.stdin)["project"]["schemes"][0])')
+
+          echo "Compilando esquema: $SCHEME"
+
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/Build" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Crear archivo IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/Build/Build/Products/Release-iphoneos" \
+            -maxdepth 1 -name "*.app" -print -quit)
+
+          if [ -z "$APP" ]; then
+            echo "ERROR: No se encontró la aplicación compilada"
+            exit 1
+          fi
+
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+
+          zip -qry ThreeOneOSFive.ipa Payload
+
+      - name: Subir IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThreeOneOSFive-IPA
+          path: ThreeOneOSFive.ipa
